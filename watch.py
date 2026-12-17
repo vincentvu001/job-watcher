@@ -20,7 +20,6 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 import traceback
 import unicodedata
@@ -109,19 +108,15 @@ def fetch_ashby(c, terms):
     return out
 
 
-WORKDAY_LOCK = threading.Lock()   # Workday rate-limits bursts, so its boards are checked one at a time
-
-
-def post_with_retry(s, url, tries=4, **kw):
-    """POST that waits and retries when a site answers 429 Too Many Requests."""
+def post_with_retry(s, url, tries=3, **kw):
+    """POST that waits and retries briefly when a site answers 429 Too Many Requests."""
     for attempt in range(tries):
         r = s.post(url, timeout=TIMEOUT, **kw)
-        if r.status_code != 429:
+        if r.status_code != 429 or attempt == tries - 1:
             r.raise_for_status()
             return r
         wait = r.headers.get("Retry-After")
-        time.sleep(min(float(wait), 30) if wait and wait.isdigit() else 4 * (attempt + 1))
-    r.raise_for_status()
+        time.sleep(min(float(wait), 10) if wait and wait.isdigit() else 3 * (attempt + 1))
     return r
 
 
@@ -129,24 +124,28 @@ def fetch_workday(c, terms, pages=3):
     """Workday lists newest postings first when no search text is given."""
     s = new_session()
     host, tenant, site = c["host"], c["tenant"], c["site"]
+    # Load the careers page first, like a browser, to pick up Workday's session cookies.
+    s.get(f"https://{host}/{site}", timeout=TIMEOUT)
+    headers = {"Accept": "application/json", "Content-Type": "application/json",
+               "Origin": f"https://{host}", "Referer": f"https://{host}/{site}"}
+    csrf = s.cookies.get("CALYPSO_CSRF_TOKEN")
+    if csrf:
+        headers["X-CALYPSO-CSRF-TOKEN"] = csrf
     api = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
-    headers = {"Accept": "application/json", "Origin": f"https://{host}", "Referer": f"https://{host}/{site}"}
     out = []
-    with WORKDAY_LOCK:
-        for page in range(pages):
-            r = post_with_retry(s, api, headers=headers,
-                                json={"appliedFacets": {}, "limit": 20, "offset": page * 20, "searchText": ""})
-            posts = r.json().get("jobPostings") or []
-            for p in posts:
-                path = p.get("externalPath") or ""
-                # The URL path carries the primary location (e.g. /job/US-CA-Santa-Clara/...),
-                # which helps when locationsText just says "2 Locations".
-                loc = f"{p.get('locationsText', '')} {path.split('/')[2] if path.count('/') >= 2 else ''}"
-                out.append(job(path, p.get("title"), loc, f"https://{host}/en-US/{site}{path}"))
-            if len(posts) < 20:
-                break
-            time.sleep(1.5)
-        time.sleep(2)  # breathing room before the next Workday board
+    for page in range(pages):
+        r = post_with_retry(s, api, headers=headers,
+                            json={"appliedFacets": {}, "limit": 20, "offset": page * 20, "searchText": ""})
+        posts = r.json().get("jobPostings") or []
+        for p in posts:
+            path = p.get("externalPath") or ""
+            # The URL path carries the primary location (e.g. /job/US-CA-Santa-Clara/...),
+            # which helps when locationsText just says "2 Locations".
+            loc = f"{p.get('locationsText', '')} {path.split('/')[2] if path.count('/') >= 2 else ''}"
+            out.append(job(path, p.get("title"), loc, f"https://{host}/en-US/{site}{path}"))
+        if len(posts) < 20:
+            break
+        time.sleep(1)
     return out
 
 
@@ -615,8 +614,24 @@ def main():
     today = dt.date.today().isoformat()
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        results = list(pool.map(lambda c: run_company(c, terms, state), companies))
+    # Workday rate-limits bursts, so its boards go through their own one-at-a-time
+    # queue while everything else runs in parallel.
+    def run_workday_queue(group):
+        out = []
+        for c in group:
+            out.append(run_company(c, terms, state))
+            time.sleep(1.5)
+        return out
+
+    workday = [c for c in companies if c["type"] == "workday"]
+    others = [c for c in companies if c["type"] != "workday"]
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        wd_future = pool.submit(run_workday_queue, workday)
+        other_results = list(pool.map(lambda c: run_company(c, terms, state), others))
+        by_name = {c["name"]: r for c, r in zip(others, other_results)}
+        for r in wd_future.result():
+            by_name[r[0]["name"]] = r
+    results = [by_name[c["name"]] for c in companies]
 
     alerts, report = [], []
     for c, jobs, err in results:
