@@ -9,6 +9,10 @@ on:
         description: "Test mode (check every board, no alerts, no saving)"
         type: boolean
         default: false
+      test_alert:
+        description: 'Send one test alert: "Company | Title | Location | URL" (leave blank for a normal run)'
+        type: string
+        default: ""
 
 concurrency:
   group: job-watcher
@@ -31,7 +35,15 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Send test alert
+        if: ${{ inputs.test_alert != '' && inputs.test_alert != null }}
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          TEST_ALERT: ${{ inputs.test_alert }}
+        run: python watch.py --send-test "$TEST_ALERT"
+
       - name: Check job boards
+        if: ${{ inputs.test_alert == '' || inputs.test_alert == null }}
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
@@ -39,7 +51,7 @@ jobs:
         run: python watch.py ${{ inputs.test && '--test' || '' }}
 
       - name: Save what has been seen
-        if: ${{ !inputs.test }}
+        if: ${{ !inputs.test && (inputs.test_alert == '' || inputs.test_alert == null) }}
         run: |
           git config user.name "job-watcher"
           git config user.email "job-watcher@users.noreply.github.com"
