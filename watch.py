@@ -611,6 +611,7 @@ def main():
             sys.exit(f"No company named {args.only!r} in config.yaml")
 
     state = load_state()
+    alerts_ready = bool(os.environ.get("NTFY_TOPIC", "").strip())
     today = dt.date.today().isoformat()
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
 
@@ -657,7 +658,11 @@ def main():
             continue
 
         new_matches = [j for j in new if flt(j, c)]
+        match_ids = {j["id"] for j in new_matches}
         for j in new:
+            # With no phone topic set yet, keep matches unseen so they alert once it is.
+            if j["id"] in match_ids and not alerts_ready:
+                continue
             seen[j["id"]] = today
         for j in new_matches:
             alerts.append((name, j))
