@@ -251,15 +251,61 @@ def test_end_to_end(tmp_path, monkeypatch, capsys):
 def test_failure_warning(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
     sent = []
+    monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append((title, body)))
+    monkeypatch.setattr(sys, "argv", ["watch.py", "--only", "SpaceX"])
+
+    def boom(self, url, **kw):
+        raise watch.requests.exceptions.ConnectTimeout("Connection to host timed out")
+    with mock.patch.object(watch.requests.Session, "get", boom):
+        for _ in range(watch.FAILS_BEFORE_WARNING + 3):
+            watch.main()
+    assert [t for t, _ in sent] == ["Job watcher: 1 site down (SpaceX)"]   # exactly once
+    assert "not responding (timed out)" in sent[0][1] and "watcher is fine" in sent[0][1]
+
+    # comes back -> one "back online" message
+    sent.clear()
+    with mock.patch.object(watch.requests.Session, "get", fake_get):
+        watch.main()
+        watch.main()
+    assert [t for t, _ in sent] == ["Job watcher: back online (SpaceX)"]
+
+
+def test_outage_is_one_grouped_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
+    sent = []
+    monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append((title, body)))
+    monkeypatch.setattr(sys, "argv", ["watch.py", "--types", "jibe"])
+
+    def boom(self, url, **kw):
+        raise watch.requests.exceptions.ConnectTimeout("timed out")
+    with mock.patch.object(watch.requests.Session, "get", boom):
+        for _ in range(watch.FAILS_BEFORE_WARNING):
+            watch.main()
+    assert len(sent) == 1
+    assert sent[0][0] == "Job watcher: 3 sites down (AMD, Rivian, Panasonic Avionics)"
+
+
+def test_old_alerts_not_repeated(tmp_path, monkeypatch):
+    # state written under the old rule: already alerted at 3 failures
+    (tmp_path / "seen.json").write_text(json.dumps({"companies": {"SpaceX": {"seen": {}, "seeded": True, "fails": 4}}}))
+    monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
+    sent = []
     monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append(title))
     monkeypatch.setattr(sys, "argv", ["watch.py", "--only", "SpaceX"])
 
     def boom(self, url, **kw):
-        raise watch.requests.ConnectionError("blocked")
+        raise watch.requests.exceptions.ConnectTimeout("timed out")
     with mock.patch.object(watch.requests.Session, "get", boom):
-        for _ in range(4):
+        for _ in range(5):
             watch.main()
-    assert sent == ["Job watcher can't reach SpaceX"]   # exactly once, on the 3rd failure
+    assert sent == []
+
+
+def test_plain_reasons():
+    assert "outage" in watch.plain_reason("ConnectTimeoutError: timed out")
+    assert "429" in watch.plain_reason("HTTPError: 429 Client Error: Too Many Requests for url")
+    assert "blocking" in watch.plain_reason("HTTPError: 403 Client Error: Forbidden")
+    assert "server errors (502)" in watch.plain_reason("HTTPError: 502 Server Error: Bad Gateway")
 
 
 def test_alert_cap(tmp_path, monkeypatch):
