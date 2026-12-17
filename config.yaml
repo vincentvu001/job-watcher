@@ -43,6 +43,8 @@ filters:
     - vp
     - fellow
     - architect
+    - III
+    - IV
     - distinguished
     - technician
     - mechanic
@@ -77,6 +79,24 @@ filters:
   california_only: true
   include_unknown_location: true
   include_remote: true
+
+# ---------------------------------------------------------------------------
+# Fit check: before alerting, the watcher reads each new match's description
+# and skips roles you're realistically ruled out of.
+# ---------------------------------------------------------------------------
+fit:
+  enabled: true
+  # Skip if the posting's LOWEST stated requirement is more than this many
+  # years. ("BS + 3 yrs, or MS + 1 yr" counts as 1.) Postings that state no
+  # years, and intern / new-grad / early-career roles, always pass.
+  max_years_required: 2
+  # false = skip jobs that need an ACTIVE clearance on day one. Jobs that say
+  # "ability to obtain a clearance" still pass.
+  has_security_clearance: false
+  skip_phd_required: true
+  # USAJOBS: skip federal jobs whose lowest grade is above this (GS-7/9 is new-grad level).
+  max_federal_starting_grade: 9
+  max_checks_per_run: 60
 
 # Max individual phone alerts per run. Anything beyond this is rolled into one
 # summary alert, so a big posting burst can't spam you.

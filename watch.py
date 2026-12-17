@@ -50,13 +50,16 @@ def new_session() -> requests.Session:
     return s
 
 
-def job(id_, title, location, url) -> dict:
-    return {
+def job(id_, title, location, url, desc=None) -> dict:
+    d = {
         "id": str(id_),
         "title": " ".join(str(title or "").split()),
         "location": " ".join(str(location or "").split()),
         "url": url,
     }
+    if desc:
+        d["desc"] = desc
+    return d
 
 
 def get_json(s, url, **kw):
@@ -90,7 +93,9 @@ def fetch_lever(c, terms):
     for j in data:
         cat = j.get("categories") or {}
         locs = [cat.get("location") or ""] + list(cat.get("allLocations") or [])
-        out.append(job(j["id"], j["text"], " / ".join(dict.fromkeys(l for l in locs if l)), j["hostedUrl"]))
+        desc = " ".join([j.get("descriptionPlain") or ""] + [x.get("content", "") for x in j.get("lists") or []]
+                        + [j.get("additionalPlain") or ""])
+        out.append(job(j["id"], j["text"], " / ".join(dict.fromkeys(l for l in locs if l)), j["hostedUrl"], desc))
     return out
 
 
@@ -104,7 +109,8 @@ def fetch_ashby(c, terms):
             locs.append(sl.get("location") if isinstance(sl, dict) else str(sl))
         if j.get("isRemote"):
             locs.append("Remote")
-        out.append(job(j["id"], j["title"], " / ".join(l for l in locs if l), j["jobUrl"]))
+        out.append(job(j["id"], j["title"], " / ".join(l for l in locs if l), j["jobUrl"],
+                       j.get("descriptionPlain") or j.get("descriptionHtml")))
     return out
 
 
@@ -178,7 +184,8 @@ def fetch_jibe(c, terms):
         d = item.get("data") or {}
         loc = d.get("full_location") or ", ".join(x for x in [d.get("city"), d.get("state"), d.get("country")] if x)
         out.append(job(d.get("req_id") or d.get("slug"), d.get("title"), loc,
-                       f"https://{host}/careers-home/jobs/{d.get('slug') or d.get('req_id')}?lang=en-us"))
+                       f"https://{host}/careers-home/jobs/{d.get('slug') or d.get('req_id')}?lang=en-us",
+                       " ".join(str(d.get(k) or "") for k in ("qualifications", "description", "responsibilities"))))
     return out
 
 
@@ -294,9 +301,10 @@ def fetch_usajobs(c, terms):
         for item in (data.get("SearchResult") or {}).get("SearchResultItems") or []:
             d = item.get("MatchedObjectDescriptor") or {}
             org = d.get("OrganizationName") or "USAJOBS"
+            low = ((d.get("UserArea") or {}).get("Details") or {}).get("LowGrade")
             out.append(job(item.get("MatchedObjectId") or d.get("PositionID"),
                            f"{d.get('PositionTitle', '')} ({org})", d.get("PositionLocationDisplay"),
-                           d.get("PositionURI")))
+                           d.get("PositionURI"), f"GS_LOW_GRADE={low} " + (d.get("QualificationSummary") or "")))
     return out
 
 
@@ -310,7 +318,8 @@ def fetch_amazon(c, terms):
         for j in data.get("jobs", []):
             out.append(job(j.get("id_icims") or j.get("id"), j.get("title"),
                            j.get("normalized_location") or j.get("location"),
-                           "https://www.amazon.jobs" + (j.get("job_path") or "")))
+                           "https://www.amazon.jobs" + (j.get("job_path") or ""),
+                           " ".join(str(j.get(k) or "") for k in ("basic_qualifications", "description"))))
     return out
 
 
@@ -437,8 +446,9 @@ def fetch_meta(c, terms, known_ids=None, max_detail=40):
             continue  # leave unseen; picked up next run
         looked_up += 1
         try:
-            title, loc = parse_meta_job(s.get(url, timeout=TIMEOUT).text)
-            out.append(job(jid, title, loc, url))
+            page = s.get(url, timeout=TIMEOUT).text
+            title, loc = parse_meta_job(page)
+            out.append(job(jid, title, loc, url, page))
         except requests.RequestException:
             continue  # retry next run
     return out
@@ -527,6 +537,128 @@ class Filter:
         return title_ok and self.location_ok(j["location"])
 
 
+
+# --------------------------------------------------------------------------
+# Fit check: read the description of each new match and drop roles you're
+# realistically ruled out of (too many years, active clearance, PhD).
+# --------------------------------------------------------------------------
+YEARS_RE = re.compile(r"(?<![\d.])(\d{1,2})\s*\+?\s*(?:(?:-|–|to)\s*\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b(?=([^.;]{0,90}))",
+                      re.IGNORECASE)
+ACTIVE_CLEARANCE_RE = re.compile(
+    r"(?:active|current|existing)\s+(?:dod\s+|u\.?s\.?\s+(?:government\s+)?)?(?:secret|top\s*secret|ts\s*/\s*sci|ts)\b"
+    r"[^.]{0,60}?clearance"
+    r"|must\s+(?:currently\s+)?(?:hold|have|possess)\s+(?:an?\s+)?(?:active|current)\s+[^.]{0,40}?clearance"
+    r"|clearance\s+(?:is\s+)?required\s+(?:at|prior to)\s+(?:time\s+of\s+)?(?:hire|start)",
+    re.IGNORECASE)
+PHD_REQUIRED_RE = re.compile(r"ph\.?\s?d\.?\s+(?:degree\s+)?(?:is\s+)?required|requires?\s+an?\s+ph\.?\s?d"
+                             r"|ph\.?\s?d\.?\s+in\s+[^.]{0,60}required", re.IGNORECASE)
+EARLY_CAREER_RE = re.compile(r"\b(intern|internship|co-?op|new\s+grad|new\s+college|university|early\s+career|"
+                             r"entry[\s-]level|graduate|associate|apprentice|rotation(?:al)?)\b", re.IGNORECASE)
+APPLE_HYDRATION_DETAIL = re.compile(r'window\.__staticRouterHydrationData\s*=\s*JSON\.parse\((".*?")\);', re.S)
+
+
+def clean_text(text: str) -> str:
+    text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text or "")
+    text = text.replace("\\n", " ").replace("\\/", "/")
+    text = re.sub(r"<script[\s\S]*?</script>|<style[\s\S]*?</style>", " ", text, flags=re.IGNORECASE)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", html.unescape(text)))
+    return re.sub(r"\s+", " ", text)
+
+
+def min_years_required(text: str):
+    """Smallest 'N years ... experience' the posting asks for, or None if it never says."""
+    found = []
+    for m in YEARS_RE.finditer(text):
+        before = text[max(0, m.start() - 70):m.start()]
+        if re.search(r"experience|exp\b", m.group(2), re.IGNORECASE) or re.search(r"experience", before, re.I):
+            n = int(m.group(1))
+            if n <= 25:
+                found.append(n)
+    return min(found) if found else None
+
+
+def needs_active_clearance(text: str) -> bool:
+    for m in ACTIVE_CLEARANCE_RE.finditer(text):
+        before = text[max(0, m.start() - 70):m.start()]
+        after = text[m.end():m.end() + 70]
+        if re.search(r"obtain|eligib|able to|ability to|willing", before, re.IGNORECASE):
+            continue
+        if re.search(r"^[^.]{0,50}(preferred|a plus|desired|nice to have|bonus|or the ability|or ability)",
+                     after, re.IGNORECASE):
+            continue
+        return True
+    return False
+
+
+def fetch_description(c, j) -> str:
+    """Full posting text for one job. Uses the board's API where there is one, else the job page."""
+    if j.get("desc"):
+        return clean_text(j["desc"])
+    kind, s = c["type"], new_session()
+    try:
+        if kind == "greenhouse":
+            d = get_json(s, f"https://boards-api.greenhouse.io/v1/boards/{c['board']}/jobs/{j['id']}")
+            return clean_text(d.get("content", ""))
+        if kind == "workday":
+            r = s.get(f"https://{c['host']}/wday/cxs/{c['tenant']}/{c['site']}{j['id']}",
+                      headers={"Accept": "application/json"}, timeout=TIMEOUT)
+            return clean_text((r.json().get("jobPostingInfo") or {}).get("jobDescription", ""))
+        if kind == "oracle":
+            url = (f"https://{c['host']}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+                   f"?expand=all&onlyData=true&finder=ById;Id=%22{j['id']}%22,siteNumber={c['site']}")
+            it = (get_json(s, url, headers={"Accept": "application/json"}).get("items") or [{}])[0]
+            return clean_text(" ".join(str(it.get(k) or "") for k in
+                                       ("ExternalQualificationsStr", "ExternalDescriptionStr",
+                                        "ExternalResponsibilitiesStr")))
+        page = s.get(j["url"], timeout=TIMEOUT).text
+        if kind == "apple":
+            m = APPLE_HYDRATION_DETAIL.search(page)
+            if m:
+                jd = (json.loads(json.loads(m.group(1))).get("loaderData", {}).get("jobDetails") or {}).get(
+                    "jobsData") or {}
+                return clean_text(" ".join(str(jd.get(k) or "") for k in
+                                           ("minimumQualifications", "preferredQualifications",
+                                            "description", "jobSummary")))
+        return clean_text(page)
+    except Exception:  # noqa: BLE001 - a missing description must not block the alert
+        return ""
+
+
+class Fit:
+    def __init__(self, cfg):
+        f = cfg.get("fit") or {}
+        self.enabled = f.get("enabled", True)
+        self.max_years = int(f.get("max_years_required", 2))
+        self.has_clearance = bool(f.get("has_security_clearance", False))
+        self.skip_phd = f.get("skip_phd_required", True)
+        self.max_gs = int(f.get("max_federal_starting_grade", 9))
+
+    def check(self, title: str, text: str):
+        """Return (ok, note). note explains the verdict in a few words."""
+        if not self.enabled:
+            return True, ""
+        early = bool(EARLY_CAREER_RE.search(title or ""))
+        if not text:
+            return True, "new-grad/intern role" if early else "couldn't read the description"
+        gs = re.search(r"GS_LOW_GRADE=(\d+)", text)
+        if gs:
+            low = int(gs.group(1))
+            if low > self.max_gs:
+                return False, f"starts at GS-{low}"
+            return True, f"starts at GS-{low} (entry level)"
+        if not self.has_clearance and needs_active_clearance(text):
+            return False, "needs an active security clearance"
+        if self.skip_phd and PHD_REQUIRED_RE.search(text):
+            return False, "requires a PhD"
+        yrs = min_years_required(text)
+        if yrs is not None and yrs > self.max_years and not early:
+            return False, f"asks {yrs}+ yrs experience"
+        if early:
+            return True, "new-grad/intern role"
+        if yrs is None:
+            return True, "no years of experience listed"
+        return True, f"asks {yrs}+ yrs" if yrs else "asks 0 yrs"
+
 # --------------------------------------------------------------------------
 # Notifications (ntfy)
 # --------------------------------------------------------------------------
@@ -608,6 +740,7 @@ def main():
 
     cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     flt = Filter(cfg)
+    fit = Fit(cfg)
 
     if args.send_test:
         parts = [x.strip() for x in args.send_test.split("|")]
@@ -615,11 +748,14 @@ def main():
             sys.exit('--send-test needs "Company | Title | Location | URL"')
         company, title, loc, url = parts
         j = job("test", title, loc, url)
+        kind = "apple" if "jobs.apple.com" in url else "page"
+        ok_fit, note = Fit(cfg).check(title, fetch_description({"type": kind}, j))
         print(f"Title filter:    {'pass' if flt.title_ok(title) else 'FAIL'}  ({title})")
         print(f"Location filter: {'pass' if flt.location_ok(loc) else 'FAIL'}  ({loc})")
-        print(f"Would alert:     {'yes' if flt(j) else 'no'}")
+        print(f"Fit check:       {'pass' if ok_fit else 'FAIL'}  ({note})")
+        print(f"Would alert:     {'yes' if flt(j) and ok_fit else 'no'}")
         print(f"Phone topic set: {'yes' if os.environ.get('NTFY_TOPIC', '').strip() else 'NO - add the NTFY_TOPIC secret'}")
-        notify(f"{company}: {title}", f"{loc}\nTap to open the posting.\n(test alert)", click=url)
+        notify(f"{company}: {title}", f"{loc}\nFit: {note}\nTap to open the posting.\n(test alert)", click=url)
         return
     terms = cfg.get("search_terms") or ["mechanical engineer"]
     companies = cfg["companies"]
@@ -656,7 +792,8 @@ def main():
             by_name[r[0]["name"]] = r
     results = [by_name[c["name"]] for c in companies]
 
-    alerts, report = [], []
+    alerts, report, candidates, samples = [], [], [], []
+    stats = {}  # company name -> counters for the report
     for c, jobs, err in results:
         name = c["name"]
         comp = state["companies"].setdefault(name, {"seen": {}, "seeded": False, "fails": 0})
@@ -685,6 +822,7 @@ def main():
         if args.test:
             report.append((name, len(jobs), len(matches), "; ".join(
                 f"{j['title']} [{j['location'][:40]}]" for j in matches[:3])))
+            samples.extend((c, j) for j in matches[:2])
             continue
 
         if not comp.get("seeded"):
@@ -698,18 +836,44 @@ def main():
         new_matches = [j for j in new if flt(j, c)]
         match_ids = {j["id"] for j in new_matches}
         for j in new:
-            # With no phone topic set yet, keep matches unseen so they alert once it is.
-            if j["id"] in match_ids and not alerts_ready:
-                continue
-            seen[j["id"]] = today
-        for j in new_matches:
-            alerts.append((name, j))
-        report.append((name, len(jobs), len(new_matches), f"{len(new)} new posting(s)"))
+            if j["id"] not in match_ids:
+                seen[j["id"]] = today          # not a title/location match: done with it
+        candidates.extend((c, comp, j) for j in new_matches)
+        stats[name] = {"jobs": len(jobs), "new": len(new), "alert": 0, "skipped": {}, "later": 0}
+
+    # Read each new match's description and keep only realistic ones.
+    max_checks = int((cfg.get("fit") or {}).get("max_checks_per_run", 60))
+    to_check, deferred = candidates[:max_checks], candidates[max_checks:]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        verdicts = list(pool.map(lambda t: fit.check(t[2]["title"], fetch_description(t[0], t[2])), to_check))
+    for (c, comp, j), (ok, note) in zip(to_check, verdicts):
+        st = stats[c["name"]]
+        if not ok:
+            comp["seen"][j["id"]] = today       # not realistic: never alert on it
+            st["skipped"][note] = st["skipped"].get(note, 0) + 1
+            continue
+        if not alerts_ready:
+            st["later"] += 1                    # held until the phone topic is set
+            continue
+        comp["seen"][j["id"]] = today
+        alerts.append((c["name"], {**j, "fit": note}))
+        st["alert"] += 1
+    for c, comp, j in deferred:
+        stats[c["name"]]["later"] += 1          # checked on the next run
+
+    for name, st in stats.items():
+        bits = [f"{st['new']} new"]
+        if st["skipped"]:
+            bits.append("skipped " + ", ".join(f"{n} ({why})" for why, n in st["skipped"].items()))
+        if st["later"]:
+            bits.append(f"{st['later']} held for next run")
+        report.append((name, st["jobs"], st["alert"], "; ".join(bits)))
 
     # Send alerts
     limit = int(cfg.get("max_alerts_per_run", 15))
     for name, j in alerts[:limit]:
-        notify(f"{name}: {j['title']}", f"{j['location'] or 'Location not listed'}\nTap to open the posting.",
+        notify(f"{name}: {j['title']}",
+               f"{j['location'] or 'Location not listed'}\nFit: {j.get('fit') or 'n/a'}\nTap to open the posting.",
                click=j["url"])
     if len(alerts) > limit:
         extra = alerts[limit:]
@@ -717,9 +881,16 @@ def main():
                "\n".join(f"{n}: {j['title']} - {j['url']}" for n, j in extra[:25]),
                priority="default")
 
+    if args.test and samples:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            sv = list(pool.map(lambda t: fit.check(t[1]["title"], fetch_description(t[0], t[1])), samples))
+        print("\nFit check on sample matches (would these alert?)")
+        for (c, j), (ok, note) in zip(samples, sv):
+            print(f"  {'ALERT' if ok else 'skip '}  {c['name'][:22]:22} {j['title'][:55]:55} {note}")
+
     # Print a report for the GitHub Actions log
     print(f"\nJob watcher run {now}  ({'TEST' if args.test else 'live'})")
-    print(f"{'Company':38} {'Jobs':>6} {'Match':>6}  Notes")
+    print(f"{'Company':38} {'Jobs':>6} {'Alert' if not args.test else 'Match':>6}  Notes")
     for name, n, m, note in report:
         print(f"{name[:38]:38} {str(n):>6} {str(m):>6}  {note or ''}")
     print(f"\nAlerts sent: {0 if args.test else len(alerts)}")

@@ -97,6 +97,12 @@ The next run uses the change.
 - `title_exclude`: a title containing any of these is skipped
   (senior / staff / principal / manager, technician, chip-design roles like ASIC and RTL).
   If you want senior roles too, delete `senior` and `sr`.
+- `fit`: before alerting, the watcher reads each new match's description and
+  skips it if it asks for more than `max_years_required` years (the lowest
+  option counts, so "BS + 3 yrs or MS + 1 yr" is 1), needs an *active*
+  security clearance, or requires a PhD. Intern and new-grad roles, and
+  postings that list no years, always pass. Each alert says why it passed,
+  e.g. "Fit: asks 1+ yrs".
 - `california_only`: set to `false` to get alerts nationwide.
 - Add a company: copy a line of the same `type` and change the board name.
 
