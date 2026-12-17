@@ -1,12 +1,21 @@
 name: job-watcher
 
+# How the timing works
+# --------------------
+# GitHub only runs free scheduled jobs every few hours when it's busy, so this
+# workflow keeps itself going instead: each normal run checks the job boards
+# every 10 minutes for about 5 h 40 min, then starts the next run itself.
+# The hourly schedule below is only a backup that restarts the chain if it
+# ever stops. To pause everything: Actions tab -> job-watcher -> "..." ->
+# Disable workflow.
+
 on:
   schedule:
-    - cron: "*/10 * * * *"     # every 10 minutes (GitHub may delay runs a few minutes at busy times)
+    - cron: "17 * * * *"        # backup restarter, once an hour
   workflow_dispatch:            # lets you run it by hand from the Actions tab
     inputs:
       test:
-        description: "Test mode (check every board, no alerts, no saving)"
+        description: "Test mode (check every board once, no alerts, no saving)"
         type: boolean
         default: false
       test_alert:
@@ -14,17 +23,26 @@ on:
         type: string
         default: ""
 
+# Normal runs share one lane, so only one watcher loop runs at a time (a
+# backup run that arrives while a loop is going just waits). Test runs get
+# their own lane, so they never wait behind a loop.
 concurrency:
-  group: job-watcher
+  group: ${{ (inputs.test || (inputs.test_alert != '' && inputs.test_alert != null)) && format('test-{0}', github.run_id) || 'job-watcher-loop' }}
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: write     # save the list of jobs already seen
+  actions: write      # start the next run when this one finishes
+
+env:
+  IS_TEST: ${{ inputs.test || (inputs.test_alert != '' && inputs.test_alert != null) }}
+  LOOP_MINUTES: "340"         # how long one run keeps watching (GitHub's limit is 360)
+  CHECK_EVERY_SECONDS: "600"  # 10 minutes between checks
 
 jobs:
   watch:
     runs-on: ubuntu-latest
-    timeout-minutes: 9
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
 
@@ -42,18 +60,23 @@ jobs:
           TEST_ALERT: ${{ inputs.test_alert }}
         run: python watch.py --send-test "$TEST_ALERT"
 
-      - name: Check job boards
-        if: ${{ inputs.test_alert == '' || inputs.test_alert == null }}
+      - name: Test run (check every board once)
+        if: ${{ inputs.test }}
+        env:
+          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+          USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
+        run: python watch.py --test
+
+      - name: Watch every 10 minutes (about 5 h 40 min)
+        if: ${{ env.IS_TEST != 'true' }}
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
           USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
-        run: python watch.py ${{ inputs.test && '--test' || '' }}
+        run: bash loop.sh
 
-      - name: Save what has been seen
-        if: ${{ !inputs.test && (inputs.test_alert == '' || inputs.test_alert == null) }}
-        run: |
-          git config user.name "job-watcher"
-          git config user.email "job-watcher@users.noreply.github.com"
-          git add state/seen.json
-          git diff --cached --quiet || (git commit -m "update seen jobs [skip ci]" && git pull --rebase && git push)
+      - name: Start the next run
+        if: ${{ env.IS_TEST != 'true' && !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run watch.yml --ref "${{ github.ref_name }}" --repo "${{ github.repository }}"
