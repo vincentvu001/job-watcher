@@ -554,6 +554,11 @@ PHD_REQUIRED_RE = re.compile(r"ph\.?\s?d\.?\s+(?:degree\s+)?(?:is\s+)?required|r
                              r"|ph\.?\s?d\.?\s+in\s+[^.]{0,60}required", re.IGNORECASE)
 EARLY_CAREER_RE = re.compile(r"\b(intern|internship|co-?op|new\s+grad|new\s+college|university|early\s+career|"
                              r"entry[\s-]level|graduate|associate|apprentice|rotation(?:al)?)\b", re.IGNORECASE)
+ME_SKILLS_RE = re.compile(
+    r"\bmechanical\b|\bCAD\b|solidworks|\bcreo\b|\bsiemens nx\b|\bNX\b|catia|onshape|inventor|"
+    r"GD\s*&\s*T|geometric dimensioning|toleranc|\bDFM\b|\bDFA\b|\bDFMA?\b|design for (?:manufactur|assembl)|"
+    r"\bFEA\b|finite element|ansys|abaqus|injection[- ]mold|sheet metal|machining|mechanism|enclosure|"
+    r"plastics|castings?|fixtures?|structural analysis|thermal design", re.IGNORECASE)
 APPLE_HYDRATION_DETAIL = re.compile(r'window\.__staticRouterHydrationData\s*=\s*JSON\.parse\((".*?")\);', re.S)
 
 
@@ -632,6 +637,7 @@ class Fit:
         self.has_clearance = bool(f.get("has_security_clearance", False))
         self.skip_phd = f.get("skip_phd_required", True)
         self.max_gs = int(f.get("max_federal_starting_grade", 9))
+        self.need_me_skills = f.get("require_mechanical_skills", True)
 
     def check(self, title: str, text: str):
         """Return (ok, note). note explains the verdict in a few words."""
@@ -650,6 +656,8 @@ class Fit:
             return False, "needs an active security clearance"
         if self.skip_phd and PHD_REQUIRED_RE.search(text):
             return False, "requires a PhD"
+        if self.need_me_skills and len(text) > 300 and not ME_SKILLS_RE.search(text):
+            return False, "no mechanical skills in the description"
         yrs = min_years_required(text)
         if yrs is not None and yrs > self.max_years and not early:
             return False, f"asks {yrs}+ yrs experience"

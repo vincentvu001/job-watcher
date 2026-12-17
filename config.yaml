@@ -94,6 +94,10 @@ fit:
   # "ability to obtain a clearance" still pass.
   has_security_clearance: false
   skip_phd_required: true
+  # Skip postings whose description never mentions mechanical skills (CAD,
+  # SolidWorks/Creo/NX, GD&T, tolerancing, DFM/DFA, FEA, injection molding,
+  # sheet metal, mechanisms...). Weeds out electrical, chip and UI "design" roles.
+  require_mechanical_skills: true
   # USAJOBS: skip federal jobs whose lowest grade is above this (GS-7/9 is new-grad level).
   max_federal_starting_grade: 9
   max_checks_per_run: 60
