@@ -8,10 +8,10 @@ buzzes. Tap the notification and it opens the job posting, so you can apply.
 GitHub (every 10 min) ──► job boards ──► new + matches filters? ──► ntfy push ──► tap ──► posting
 ```
 
-- 44 companies are watched automatically (Greenhouse, Lever, Ashby, Pinpoint,
+- 43 companies are watched automatically (Greenhouse, Lever, Ashby, Pinpoint,
   Workday, Eightfold, Jibe, Oracle, BrassRing, Phenom, plus Apple, Google, Meta,
   Amazon, Snap and USAJOBS).
-- 23 companies (Tesla, JPL, Edwards, Masimo and others) have no feed a script
+- 24 companies (Tesla, RTX, JPL, Edwards, Masimo and others) have no feed a script
   can read. They're listed at the bottom of `config.yaml`. Cover them with
   LinkedIn job alerts.
 - The first run only **records** the jobs already open. Alerts start with

@@ -20,6 +20,8 @@ import json
 import os
 import re
 import sys
+import threading
+import time
 import traceback
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -107,25 +109,44 @@ def fetch_ashby(c, terms):
     return out
 
 
-def fetch_workday(c, terms, pages=5):
+WORKDAY_LOCK = threading.Lock()   # Workday rate-limits bursts, so its boards are checked one at a time
+
+
+def post_with_retry(s, url, tries=4, **kw):
+    """POST that waits and retries when a site answers 429 Too Many Requests."""
+    for attempt in range(tries):
+        r = s.post(url, timeout=TIMEOUT, **kw)
+        if r.status_code != 429:
+            r.raise_for_status()
+            return r
+        wait = r.headers.get("Retry-After")
+        time.sleep(min(float(wait), 30) if wait and wait.isdigit() else 4 * (attempt + 1))
+    r.raise_for_status()
+    return r
+
+
+def fetch_workday(c, terms, pages=3):
     """Workday lists newest postings first when no search text is given."""
     s = new_session()
     host, tenant, site = c["host"], c["tenant"], c["site"]
     api = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
+    headers = {"Accept": "application/json", "Origin": f"https://{host}", "Referer": f"https://{host}/{site}"}
     out = []
-    for page in range(pages):
-        r = s.post(api, json={"appliedFacets": {}, "limit": 20, "offset": page * 20, "searchText": ""},
-                   headers={"Accept": "application/json"}, timeout=TIMEOUT)
-        r.raise_for_status()
-        posts = r.json().get("jobPostings") or []
-        for p in posts:
-            path = p.get("externalPath") or ""
-            # The URL path carries the primary location (e.g. /job/US-CA-Santa-Clara/...),
-            # which helps when locationsText just says "2 Locations".
-            loc = f"{p.get('locationsText', '')} {path.split('/')[2] if path.count('/') >= 2 else ''}"
-            out.append(job(path, p.get("title"), loc, f"https://{host}/en-US/{site}{path}"))
-        if len(posts) < 20:
-            break
+    with WORKDAY_LOCK:
+        for page in range(pages):
+            r = post_with_retry(s, api, headers=headers,
+                                json={"appliedFacets": {}, "limit": 20, "offset": page * 20, "searchText": ""})
+            posts = r.json().get("jobPostings") or []
+            for p in posts:
+                path = p.get("externalPath") or ""
+                # The URL path carries the primary location (e.g. /job/US-CA-Santa-Clara/...),
+                # which helps when locationsText just says "2 Locations".
+                loc = f"{p.get('locationsText', '')} {path.split('/')[2] if path.count('/') >= 2 else ''}"
+                out.append(job(path, p.get("title"), loc, f"https://{host}/en-US/{site}{path}"))
+            if len(posts) < 20:
+                break
+            time.sleep(1.5)
+        time.sleep(2)  # breathing room before the next Workday board
     return out
 
 
@@ -398,7 +419,12 @@ def fetch_meta(c, terms, known_ids=None, max_detail=40):
     known_ids=None means this is the first run: just record the IDs.
     """
     s = new_session()
+    s.headers.update({"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                      "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none",
+                      "Upgrade-Insecure-Requests": "1"})
     r = s.get("https://www.metacareers.com/jobs/sitemap.xml", timeout=TIMEOUT)
+    if r.status_code >= 400:  # some networks get a 400 on the sitemap; the jobs page links work as a fallback
+        r = s.get("https://www.metacareers.com/jobsearch/?sort_by_new=true", timeout=TIMEOUT)
     r.raise_for_status()
     ids = list(dict.fromkeys(META_ID.findall(r.text)))
     seeding = known_ids is None

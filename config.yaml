@@ -50,6 +50,10 @@ filters:
     - software
     - recruiter
     - sales
+    - electrical
+    - supervisor
+    - construction
+    - facilities
     # chip-design roles that say "design engineer" but aren't mechanical
     - ASIC
     - RTL
@@ -146,14 +150,8 @@ companies:
       - {jobPostingBusiness: ["Walt Disney Imagineering"]}
       - {city: ["Burbank", "Glendale"]}
 
-  # RTX sits behind a Cloudflare bot check. It works from a normal browser;
-  # if GitHub's servers get blocked you'll get a "can't reach RTX" alert.
-  - name: RTX / Raytheon
-    type: phenom
-    host: careers.rtx.com
-    pages: 6
-    searches:
-      - {state: ["California"]}
+  # RTX: its Cloudflare bot check blocks GitHub's servers (403 on the first
+  # live run), so it's listed under "not automatable" below.
 
   # --- Company-specific career sites ---
   - {name: Amazon / Amazon Robotics,  type: amazon}
@@ -176,6 +174,7 @@ companies:
   # These either block automated access or have no public job feed I could
   # find. They're listed so the run report reminds you to cover them with a
   # LinkedIn or company job alert.
+  - {name: RTX / Raytheon,            type: manual}   # Cloudflare blocks GitHub's servers
   - {name: Tesla,                     type: manual}   # blocks automated access, even its feed from a browser
   - {name: NASA JPL,                  type: manual}   # site refused the check; use a JPL or LinkedIn alert
   - {name: Edwards Lifesciences,      type: manual}
