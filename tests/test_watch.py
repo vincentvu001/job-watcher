@@ -264,6 +264,7 @@ def test_failure_warning(tmp_path, monkeypatch):
 
 def test_alert_cap(tmp_path, monkeypatch):
     monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
+    monkeypatch.setenv("NTFY_TOPIC", "t")
     monkeypatch.setenv("USAJOBS_API_KEY", "k"); monkeypatch.setenv("USAJOBS_EMAIL", "e")
     sent = []
     monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append((title, body)))
@@ -289,3 +290,61 @@ def test_matches_held_until_topic_set(tmp_path, monkeypatch):
         monkeypatch.setenv("NTFY_TOPIC", "t")
         sent.clear(); watch.main()            # topic added: the held match alerts now
     assert sent == ["SpaceX: Mechanical Design Engineer"]
+
+
+FIT = watch.Fit(CFG)
+
+
+def test_fit_rules():
+    ok = lambda title, text: FIT.check(title, watch.clean_text(text))  # noqa: E731
+    assert ok("Mechanical Engineer", "BS in ME and 1+ years of experience with CAD.")[0]
+    assert ok("Mechanical Engineer", "Requires 2 years of relevant experience.")[0]
+    v = ok("Mechanical Engineer", "Bachelor's degree and 5+ years of hardware design experience.")
+    assert v == (False, "asks 5+ yrs experience")
+    # lowest path wins: BS+5 or MS+2
+    assert ok("Mechanical Engineer", "BS with 5+ years of experience, or MS with 2+ years of experience.")[0]
+    # intern / new grad titles pass regardless of years text
+    assert ok("Mechanical Engineering Intern", "Ideal candidates have 3+ years of experience.")[0]
+    assert ok("New Grad Mechanical Engineer", "")[1] == "new-grad/intern role"
+    # no years stated -> pass
+    assert ok("Product Design Engineer", "Hands-on CNC experience.")[1] == "no years of experience listed"
+    # clearance
+    assert ok("Mechanical Engineer", "Active Secret clearance required.") == (False, "needs an active security clearance")
+    assert ok("Mechanical Engineer", "Must currently hold an active TS/SCI clearance.")[0] is False
+    assert ok("Mechanical Engineer", "Ability to obtain and maintain an active Secret clearance.")[0]
+    assert ok("Mechanical Engineer", "An active Secret clearance is preferred.")[0]
+    # PhD
+    assert ok("Mechanical Engineer", "PhD required in mechanics.")[0] is False
+    # not fooled by company age or dates
+    assert ok("Mechanical Engineer", "For 20 years we have built rockets. Posted 2026.")[0]
+    # federal grades
+    assert FIT.check("General Engineer", "GS_LOW_GRADE=7 one year")[0]
+    assert FIT.check("General Engineer", "GS_LOW_GRADE=12 one year") == (False, "starts at GS-12")
+    # html / json-escaped text is cleaned
+    assert ok("Mechanical Engineer", "<li>3\\u002B years of experience</li>")[0] is False
+
+
+def test_too_senior_new_job_is_skipped(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
+    monkeypatch.setenv("NTFY_TOPIC", "t")
+    sent = []
+    monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append((title, body)))
+    monkeypatch.setattr(sys, "argv", ["watch.py", "--only", "Amazon"])
+
+    def get(self, url, **kw):
+        if "amazon.jobs" in url:
+            d = [{"id_icims": "1", "title": "SDE", "normalized_location": "Seattle", "job_path": "/1"}]
+            if ROUND["n"]:
+                d += [{"id_icims": "2", "title": "Mechanical Engineer", "normalized_location": "Sunnyvale, CA",
+                       "job_path": "/2", "basic_qualifications": "- 3+ years of hardware design experience"},
+                      {"id_icims": "3", "title": "Mechanical Engineer, Robotics", "normalized_location": "Sunnyvale, CA",
+                       "job_path": "/3", "basic_qualifications": "- 1+ years of mechanical design experience"}]
+            return Resp({"jobs": d})
+        return Resp(text="")
+    with mock.patch.object(watch.requests.Session, "get", get):
+        ROUND["n"] = 0; watch.main()
+        ROUND["n"] = 1; watch.main()
+    assert [t for t, _ in sent] == ["Amazon / Amazon Robotics: Mechanical Engineer, Robotics"]
+    assert "Fit: asks 1+ yrs" in sent[0][1]
+    state = json.loads((tmp_path / "seen.json").read_text())
+    assert "2" in state["companies"]["Amazon / Amazon Robotics"]["seen"]   # skipped job won't come back
