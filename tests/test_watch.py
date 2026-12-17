@@ -348,3 +348,14 @@ def test_too_senior_new_job_is_skipped(tmp_path, monkeypatch):
     assert "Fit: asks 1+ yrs" in sent[0][1]
     state = json.loads((tmp_path / "seen.json").read_text())
     assert "2" in state["companies"]["Amazon / Amazon Robotics"]["seen"]   # skipped job won't come back
+
+
+def test_mechanical_skills_rule():
+    ee = ("We are looking for a Baseband Hardware Design Engineer to design RF front ends, schematic capture, "
+          "PCB layout reviews, signal integrity, power integrity and board bring-up for modem products. " * 2)
+    me = ("Design plastic and sheet metal enclosures in Creo, apply GD&T and tolerance stack-ups, run FEA, "
+          "and work with suppliers on injection molding DFM for consumer products. " * 2)
+    assert FIT.check("Hardware Design Engineer", ee) == (False, "no mechanical skills in the description")
+    assert FIT.check("Product Design Engineer", me)[0]
+    assert FIT.check("Product Design Engineer", "Short text")[0]   # too little text to judge -> pass
+    assert watch.ME_SKILLS_RE.search(watch.clean_text("Experience with GD&amp;T"))
