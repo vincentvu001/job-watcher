@@ -8,6 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import watch  # noqa: E402
 import yaml  # noqa: E402
 
+watch.time.sleep = lambda *_a, **_k: None  # no real waiting in tests
 CFG = yaml.safe_load((Path(watch.__file__).parent / "config.yaml").read_text())
 FLT = watch.Filter(CFG)
 
