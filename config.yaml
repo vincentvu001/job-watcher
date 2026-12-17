@@ -1,0 +1,208 @@
+# Job watcher settings. Edit freely; the next run picks up changes.
+
+# ---------------------------------------------------------------------------
+# Which job titles should ping your phone?
+# A title must contain at least ONE "include" term and NONE of the "exclude"
+# terms. Matching ignores upper/lower case and matches whole words, so "sr"
+# matches "Sr. Engineer" but not "Srinivasan".
+# ---------------------------------------------------------------------------
+filters:
+  title_include:
+    - mechanical
+    - mechanical design
+    - product design
+    - product design engineer
+    - design engineer
+    - hardware engineer
+    - hardware design
+    - mechanical hardware
+    - electromechanical
+    - electro-mechanical
+    - mechanisms
+    - mechanism
+    - structures engineer
+    - structural design
+    - enclosure
+    - DFM
+    - NPI
+    - packaging engineer
+    - consumer hardware
+    - thermal mechanical
+    - mechanical integration
+
+  title_exclude:
+    - senior
+    - sr
+    - staff
+    - principal
+    - lead
+    - manager
+    - director
+    - head of
+    - chief
+    - vp
+    - fellow
+    - architect
+    - distinguished
+    - technician
+    - mechanic
+    - assembler
+    - software
+    - recruiter
+    - sales
+    # chip-design roles that say "design engineer" but aren't mechanical
+    - ASIC
+    - RTL
+    - physical design
+    - design verification
+    - verification
+    - analog
+    - mixed-signal
+    - silicon
+    - circuit
+    - layout
+    - DFT
+    - firmware
+    - FPGA
+    - SoC
+    - PCB
+    - RF
+
+  # Locations: alert only for California, plus jobs whose location is
+  # unknown or listed as "N Locations" (so nothing slips through).
+  california_only: true
+  include_unknown_location: true
+  include_remote: true
+
+# Max individual phone alerts per run. Anything beyond this is rolled into one
+# summary alert, so a big posting burst can't spam you.
+max_alerts_per_run: 15
+
+# ---------------------------------------------------------------------------
+# Companies. "type" says which job-board system the company uses; the other
+# fields tell the watcher where that company's board lives. Each one was
+# checked against the live job board on Dec 16, 2026.
+# ---------------------------------------------------------------------------
+companies:
+  # --- Greenhouse ---
+  - {name: SpaceX,                    type: greenhouse, board: spacex}
+  - {name: Anduril Industries,        type: greenhouse, board: andurilindustries}
+  - {name: Relativity Space,          type: greenhouse, board: relativity}
+  - {name: Rocket Lab,                type: greenhouse, board: rocketlab}
+  - {name: Varda Space Industries,    type: greenhouse, board: vardaspace}
+  - {name: Vast,                      type: greenhouse, board: vast}
+  - {name: K2 Space,                  type: greenhouse, board: k2spacecorporation}
+  - {name: Castelion,                 type: greenhouse, board: castelioncorporation}
+  - {name: Inversion Space,           type: greenhouse, board: inversionspace}
+
+  # --- Lever ---
+  - {name: Palantir,                  type: lever, board: palantir}
+  - {name: Long Wall (formerly ABL Space Systems), type: lever, board: longwall}
+  - {name: CesiumAstro,               type: lever, board: CesiumAstro}
+  - {name: Hermeus,                   type: lever, board: hermeus}
+  - {name: Tiberius Aerospace,        type: lever, board: tiberius}
+
+  # --- Ashby ---
+  - {name: Shield AI,                 type: ashby, board: shield}
+  - {name: Turion Space,              type: ashby, board: turion-space}
+  - {name: Apex,                      type: ashby, board: apex-technology-inc}
+
+  # --- Pinpoint ---
+  - {name: Impulse Space,             type: pinpoint, board: impulsespace}
+  - {name: Astrolab,                  type: pinpoint, board: astrolab}
+
+  # --- Workday ---
+  - {name: NVIDIA,                    type: workday, host: nvidia.wd5.myworkdayjobs.com, tenant: nvidia, site: NVIDIAExternalCareerSite}
+  - {name: Intel,                     type: workday, host: intel.wd1.myworkdayjobs.com, tenant: intel, site: External}
+  - {name: Boeing,                    type: workday, host: boeing.wd1.myworkdayjobs.com, tenant: boeing, site: EXTERNAL_CAREERS}
+  - {name: Northrop Grumman,          type: workday, host: ngc.wd1.myworkdayjobs.com, tenant: ngc, site: Northrop_Grumman_External_Site}
+  - {name: Applied Materials,         type: workday, host: amat.wd1.myworkdayjobs.com, tenant: amat, site: External}
+  - {name: Broadcom,                  type: workday, host: broadcom.wd1.myworkdayjobs.com, tenant: broadcom, site: External_Career}
+  - {name: Sonos,                     type: workday, host: sonos.wd1.myworkdayjobs.com, tenant: sonos, site: Sonos}
+  - {name: The Aerospace Corporation, type: workday, host: aero.wd5.myworkdayjobs.com, tenant: aero, site: External}
+  - {name: Stryker,                   type: workday, host: stryker.wd1.myworkdayjobs.com, tenant: stryker, site: StrykerCareers}
+
+  # --- Eightfold ---
+  - {name: Qualcomm,                  type: eightfold, host: careers.qualcomm.com, domain: qualcomm.com, location: California}
+  - {name: Microsoft Devices,         type: eightfold, host: apply.careers.microsoft.com, domain: microsoft.com, location: California}
+  - {name: Lockheed Martin,           type: eightfold, host: lockheedmartin.eightfold.ai, domain: lockheedmartin.com, location: California}
+
+  # --- Jibe / iCIMS ---
+  - {name: AMD,                       type: jibe, host: careers.amd.com}
+  - {name: Rivian,                    type: jibe, host: careers.rivian.com}
+  - {name: Panasonic Avionics,        type: jibe, host: careers.na.panasonic.com}
+
+  # --- Oracle Recruiting Cloud ---
+  - {name: Ford,                      type: oracle, host: efds.fa.em5.oraclecloud.com, site: CX_1, public_host: apply.ford.com}
+
+  # --- BrassRing ---
+  - {name: General Atomics,           type: brassring, partner: "25539", sites: ["5313", "5310", "5757"]}
+
+  # --- Phenom (Disney): Imagineering + anything in Burbank / Glendale ---
+  - name: Walt Disney Imagineering
+    type: phenom
+    host: join.disneycareers.com
+    searches:
+      - {jobPostingBusiness: ["Walt Disney Imagineering"]}
+      - {city: ["Burbank", "Glendale"]}
+
+  # RTX sits behind a Cloudflare bot check. It works from a normal browser;
+  # if GitHub's servers get blocked you'll get a "can't reach RTX" alert.
+  - name: RTX / Raytheon
+    type: phenom
+    host: careers.rtx.com
+    pages: 6
+    searches:
+      - {state: ["California"]}
+
+  # --- Company-specific career sites ---
+  - {name: Amazon / Amazon Robotics,  type: amazon}
+  - {name: Apple,                     type: apple}
+  - {name: Google,                    type: google}
+  - {name: Meta Reality Labs,         type: meta}
+  - {name: Snap Inc.,                 type: snap}
+
+  # --- Federal jobs (USAJOBS official API; needs a free key, see README) ---
+  - name: USAJOBS (federal)
+    type: usajobs
+    location: California
+    title_filter: exclude_only     # federal titles like "General Engineer" are fine
+    keywords:
+      - mechanical engineer
+      - general engineer
+      - aerospace engineer
+
+  # --- Not automatable right now -----------------------------------------
+  # These either block automated access or have no public job feed I could
+  # find. They're listed so the run report reminds you to cover them with a
+  # LinkedIn or company job alert.
+  - {name: Tesla,                     type: manual}   # blocks automated access, even its feed from a browser
+  - {name: NASA JPL,                  type: manual}   # site refused the check; use a JPL or LinkedIn alert
+  - {name: Edwards Lifesciences,      type: manual}
+  - {name: Masimo,                    type: manual}
+  - {name: L3Harris,                  type: manual}
+  - {name: Safran Cabin,              type: manual}
+  - {name: Karman Space & Defense,    type: manual}   # uses ADP
+  - {name: Hadrian,                   type: manual}
+  - {name: Supernal,                  type: manual}
+  - {name: Swift Engineering,         type: manual}
+  - {name: Applied Aerospace & Defense, type: manual}
+  - {name: DZYNE Technologies,        type: manual}
+  - {name: Aria Group,                type: manual}
+  - {name: Airborne Systems,          type: manual}
+  - {name: DeviceLab,                 type: manual}
+  - {name: Omnica / StarFish Medical, type: manual}
+  - {name: TC Machine Design,         type: manual}
+  - {name: Design Catapult,           type: manual}
+  - {name: Motivo Engineering,        type: manual}
+  - {name: TEN TECH,                  type: manual}
+  - {name: Keystone Engineering,      type: manual}
+  - {name: M4 Engineering,            type: manual}
+  - {name: Maverick Aerospace,        type: manual}
+
+# Search terms used by sites that need a keyword (Eightfold, Amazon, Apple,
+# Google, BrassRing). Sites with full feeds ignore this.
+search_terms:
+  - mechanical engineer
+  - product design engineer
+  - hardware engineer
