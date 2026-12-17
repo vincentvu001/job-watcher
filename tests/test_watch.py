@@ -207,6 +207,7 @@ def test_end_to_end(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(watch, "CONFIG_PATH", tmp_path / "config.yaml")
     monkeypatch.setenv("USAJOBS_API_KEY", "k")
     monkeypatch.setenv("USAJOBS_EMAIL", "me@example.com")
+    monkeypatch.setenv("NTFY_TOPIC", "test-topic")
     sent = []
     monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append((title, click)))
     monkeypatch.setattr(sys, "argv", ["watch.py"])
@@ -274,3 +275,17 @@ def test_alert_cap(tmp_path, monkeypatch):
     cap = CFG["max_alerts_per_run"]
     assert len(sent) == cap + 1
     assert sent[-1][0].endswith("more new jobs") and "http" in sent[-1][1]
+
+
+def test_matches_held_until_topic_set(tmp_path, monkeypatch):
+    monkeypatch.setattr(watch, "STATE_PATH", tmp_path / "seen.json")
+    monkeypatch.delenv("NTFY_TOPIC", raising=False)
+    sent = []
+    monkeypatch.setattr(watch, "notify", lambda title, body, click=None, **k: sent.append(title))
+    monkeypatch.setattr(sys, "argv", ["watch.py", "--only", "SpaceX"])
+    with mock.patch.object(watch.requests.Session, "get", fake_get):
+        ROUND["n"] = 0; watch.main()
+        ROUND["n"] = 1; watch.main()          # no topic: match is not marked seen
+        monkeypatch.setenv("NTFY_TOPIC", "t")
+        sent.clear(); watch.main()            # topic added: the held match alerts now
+    assert sent == ["SpaceX: Mechanical Design Engineer"]
