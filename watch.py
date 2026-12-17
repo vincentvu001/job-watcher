@@ -576,6 +576,8 @@ def run_company(c, terms, state):
     if kind == "manual":
         return c, None, "skipped (no automated feed)"
     fn = FETCHERS[kind]
+    if kind == "workday" and os.environ.get("GITHUB_ACTIONS") == "true" and not c.get("try_on_github"):
+        return {**c, "type": "manual"}, None, "skipped on GitHub (Workday blocks GitHub's servers); runs on your PC"
     try:
         if kind == "meta":
             comp = state["companies"].get(c["name"], {})
@@ -598,6 +600,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--test", action="store_true", help="check boards, print results, no alerts, no saving")
     ap.add_argument("--only", help="run a single company (name, case-insensitive)")
+    ap.add_argument("--types", help="comma-separated board types to run, e.g. workday")
     args = ap.parse_args()
 
     cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
@@ -608,6 +611,10 @@ def main():
         companies = [c for c in companies if c["name"].lower().startswith(args.only.lower())]
         if not companies:
             sys.exit(f"No company named {args.only!r} in config.yaml")
+
+    if args.types:
+        wanted = {t.strip() for t in args.types.split(",")}
+        companies = [c for c in companies if c["type"] in wanted]
 
     state = load_state()
     alerts_ready = bool(os.environ.get("NTFY_TOPIC", "").strip())

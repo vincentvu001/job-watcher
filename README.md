@@ -8,9 +8,10 @@ buzzes. Tap the notification and it opens the job posting, so you can apply.
 GitHub (every 10 min) ──► job boards ──► new + matches filters? ──► ntfy push ──► tap ──► posting
 ```
 
-- 43 companies are watched automatically (Greenhouse, Lever, Ashby, Pinpoint,
-  Workday, Eightfold, Jibe, Oracle, BrassRing, Phenom, plus Apple, Google, Meta,
-  Amazon, Snap and USAJOBS).
+- 43 companies are watched automatically: 33 run on GitHub (Greenhouse, Lever,
+  Ashby, Pinpoint, Eightfold, Jibe, Oracle, BrassRing, Phenom, plus Apple,
+  Google, Meta, Amazon and Snap), 9 Workday companies run from your PC (see
+  below), and USAJOBS turns on once you add its free key.
 - 24 companies (Tesla, RTX, JPL, Edwards, Masimo and others) have no feed a script
   can read. They're listed at the bottom of `config.yaml`. Cover them with
   LinkedIn job alerts.
@@ -60,6 +61,22 @@ roughly 10–25 minutes of a posting going live.
    email you used). Until then USAJOBS shows as "skipped".
 
 ---
+
+## Workday companies: run from your PC
+Workday (NVIDIA, Intel, Boeing, Northrop Grumman, Applied Materials, Broadcom,
+Sonos, The Aerospace Corporation, Stryker) blocks GitHub's servers, so GitHub
+skips these 9. They work fine from a home connection, so your PC can check them.
+
+One-time setup on your Windows PC:
+1. Install Python from python.org (tick **Add python.exe to PATH**), then in a
+   terminal run: `pip install requests pyyaml`
+2. Run this once in Command Prompt to check them every 10 minutes:
+   ```
+   schtasks /create /tn "Job watcher (Workday)" /sc minute /mo 10 /tr "C:\Users\vinhk\career-ops\job-watcher\run_workday_on_pc.bat"
+   ```
+The first run records what's already open, the same as on GitHub. Results go
+to `workday-log.txt` in the same folder. It only runs while the PC is on and
+awake. `run_workday_on_pc.bat` contains your ntfy topic, so keep it off GitHub.
 
 ## What an alert looks like
 > **SpaceX: Mechanical Design Engineer**
