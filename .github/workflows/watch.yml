@@ -1,0 +1,47 @@
+name: job-watcher
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"     # every 10 minutes (GitHub may delay runs a few minutes at busy times)
+  workflow_dispatch:            # lets you run it by hand from the Actions tab
+    inputs:
+      test:
+        description: "Test mode (check every board, no alerts, no saving)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: job-watcher
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Check job boards
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          USAJOBS_API_KEY: ${{ secrets.USAJOBS_API_KEY }}
+          USAJOBS_EMAIL: ${{ secrets.USAJOBS_EMAIL }}
+        run: python watch.py ${{ inputs.test && '--test' || '' }}
+
+      - name: Save what has been seen
+        if: ${{ !inputs.test }}
+        run: |
+          git config user.name "job-watcher"
+          git config user.email "job-watcher@users.noreply.github.com"
+          git add state/seen.json
+          git diff --cached --quiet || (git commit -m "update seen jobs [skip ci]" && git pull --rebase && git push)
