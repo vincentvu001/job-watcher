@@ -51,9 +51,13 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 4. Run it once more **without** Test mode. This records the jobs that are
    already open (no alerts).
 
-That's it. From then on it runs every 10 minutes by itself. GitHub sometimes
-delays scheduled runs by a few minutes when it's busy, so expect alerts within
-roughly 10–25 minutes of a posting going live.
+That's it. From then on it runs by itself: each GitHub run checks every 10
+minutes for about 5 h 40 min, then starts the next run (`loop.sh`). An hourly
+schedule restarts the chain if it ever stops. Expect alerts within about
+10–15 minutes of a posting going live.
+
+To pause it: **Actions** tab → **job-watcher** → **…** → **Disable workflow**.
+Edits to `config.yaml` take effect within 10 minutes, with no restart needed.
 
 ### 5. (Optional) Federal jobs from USAJOBS
 1. Request a free key at https://developer.usajobs.gov/apirequest/ (it's emailed to you).
@@ -121,6 +125,7 @@ To make a test alert reach your phone from your computer, set
 |---|---|
 | `watch.py` | The watcher |
 | `config.yaml` | Companies, filters, search terms |
-| `.github/workflows/watch.yml` | The every-10-minutes schedule |
+| `.github/workflows/watch.yml` | Starts runs and hands off to the next one |
+| `loop.sh` | Checks every 10 minutes within a run |
 | `state/seen.json` | Jobs already seen (updated automatically; don't edit) |
 | `tests/` | Offline tests |
