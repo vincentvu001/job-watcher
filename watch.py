@@ -546,7 +546,8 @@ def notify(title: str, body: str, click: str | None = None, priority: str = "hig
         headers["Click"] = click
         headers["Actions"] = f"view, Open posting, {click}, clear=true"
     try:
-        requests.post(f"{server}/{topic}", data=body.encode("utf-8"), headers=headers, timeout=15)
+        r = requests.post(f"{server}/{topic}", data=body.encode("utf-8"), headers=headers, timeout=15)
+        print(f"  ntfy: {r.status_code} {'delivered' if r.ok else r.text[:200]}")
     except requests.RequestException as e:
         print(f"  ntfy failed: {e}")
 
@@ -601,10 +602,25 @@ def main():
     ap.add_argument("--test", action="store_true", help="check boards, print results, no alerts, no saving")
     ap.add_argument("--only", help="run a single company (name, case-insensitive)")
     ap.add_argument("--types", help="comma-separated board types to run, e.g. workday")
+    ap.add_argument("--send-test", metavar='"Company | Title | Location | URL"',
+                    help="push one job to your phone exactly like a real alert (checks filters first)")
     args = ap.parse_args()
 
     cfg = yaml.safe_load(CONFIG_PATH.read_text(encoding="utf-8"))
     flt = Filter(cfg)
+
+    if args.send_test:
+        parts = [x.strip() for x in args.send_test.split("|")]
+        if len(parts) != 4:
+            sys.exit('--send-test needs "Company | Title | Location | URL"')
+        company, title, loc, url = parts
+        j = job("test", title, loc, url)
+        print(f"Title filter:    {'pass' if flt.title_ok(title) else 'FAIL'}  ({title})")
+        print(f"Location filter: {'pass' if flt.location_ok(loc) else 'FAIL'}  ({loc})")
+        print(f"Would alert:     {'yes' if flt(j) else 'no'}")
+        print(f"Phone topic set: {'yes' if os.environ.get('NTFY_TOPIC', '').strip() else 'NO - add the NTFY_TOPIC secret'}")
+        notify(f"{company}: {title}", f"{loc}\nTap to open the posting.\n(test alert)", click=url)
+        return
     terms = cfg.get("search_terms") or ["mechanical engineer"]
     companies = cfg["companies"]
     if args.only:
