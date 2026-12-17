@@ -38,7 +38,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 TIMEOUT = 25
 KEEP_SEEN_DAYS = 180          # forget IDs older than this
-FAILS_BEFORE_WARNING = 3      # consecutive failed runs before a "can't reach" alert
+FAILS_BEFORE_WARNING = 6      # consecutive failed checks (about 1 hour) before a "site is down" alert
 
 
 # --------------------------------------------------------------------------
@@ -70,6 +70,28 @@ def get_json(s, url, **kw):
 
 def slugify(text: str) -> str:
     return re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-")
+
+
+def plain_reason(err: str) -> str:
+    """Turn a Python error string into a short, plain-English reason."""
+    e = err or ""
+    if "Timeout" in e or "timed out" in e:
+        return "not responding (timed out), most likely an outage on their end"
+    if "ConnectionError" in e or "Max retries" in e or "NameResolution" in e:
+        return "can't be reached, most likely an outage on their end"
+    m = re.search(r"\b(\d{3}) (?:Client|Server) Error", e)
+    if m:
+        code = int(m.group(1))
+        if code == 429:
+            return "rate-limiting automated checks (429)"
+        if code in (401, 403):
+            return f"blocking automated checks ({code})"
+        if code == 404:
+            return "job feed moved or was removed (404)"
+        if code >= 500:
+            return f"having server errors ({code}), most likely an outage on their end"
+        return f"returned an error ({code})"
+    return "returned something the watcher couldn't read (the site may have changed)"
 
 
 class SkipSource(Exception):
@@ -696,9 +718,17 @@ def notify(title: str, body: str, click: str | None = None, priority: str = "hig
 # State
 # --------------------------------------------------------------------------
 def load_state():
-    if STATE_PATH.exists():
-        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
-    return {"companies": {}}
+    if not STATE_PATH.exists():
+        return {"companies": {}, "version": 2}
+    state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+    if state.get("version", 1) < 2:
+        # One-time upgrade: sites that already triggered an alert under the old
+        # 3-failure rule shouldn't alert a second time.
+        for comp in state.get("companies", {}).values():
+            if comp.get("fails", 0) >= 3:
+                comp["down_alerted"] = True
+        state["version"] = 2
+    return state
 
 
 def save_state(state):
@@ -801,6 +831,7 @@ def main():
     results = [by_name[c["name"]] for c in companies]
 
     alerts, report, candidates, samples = [], [], [], []
+    went_down, came_back = [], []
     stats = {}  # company name -> counters for the report
     for c, jobs, err in results:
         name = c["name"]
@@ -811,15 +842,13 @@ def main():
                 continue
             comp["fails"] = comp.get("fails", 0) + 1
             report.append((name, "ERR", "-", err))
-            if not args.test and comp["fails"] == FAILS_BEFORE_WARNING:
-                notify(f"Job watcher can't reach {name}",
-                       f"{name}'s job board has failed {FAILS_BEFORE_WARNING} checks in a row.\n{err[:300]}",
-                       priority="default", tags="warning")
+            if not args.test and comp["fails"] >= FAILS_BEFORE_WARNING and not comp.get("down_alerted"):
+                comp["down_alerted"] = True
+                went_down.append((name, plain_reason(err)))
             continue
 
-        if comp.get("fails", 0) >= FAILS_BEFORE_WARNING and not args.test:
-            notify(f"Job watcher: {name} is back", f"{name}'s job board is reachable again.",
-                   priority="low", tags="white_check_mark")
+        if comp.pop("down_alerted", False) and not args.test:
+            came_back.append(name)
         comp["fails"] = 0
         comp["last_ok"] = now
 
@@ -876,6 +905,20 @@ def main():
         if st["later"]:
             bits.append(f"{st['later']} held for next run")
         report.append((name, st["jobs"], st["alert"], "; ".join(bits)))
+
+    # One combined message for sites that went down or came back this run.
+    if went_down:
+        names = ", ".join(n for n, _ in went_down)
+        lines = [f"- {n}: {why}" for n, why in went_down]
+        notify(f"Job watcher: {len(went_down)} site{'s' if len(went_down) > 1 else ''} down ({names})"[:180],
+               "\n".join(lines) + "\n\nYour watcher is fine and still checking every 10 minutes. "
+               "All other companies are unaffected. You'll get one more message when "
+               f"{'they come' if len(went_down) > 1 else 'it comes'} back.",
+               priority="default", tags="warning")
+    if came_back:
+        notify(f"Job watcher: back online ({', '.join(came_back)})"[:180],
+               "These job sites are reachable again and are being watched as normal.",
+               priority="low", tags="white_check_mark")
 
     # Send alerts
     limit = int(cfg.get("max_alerts_per_run", 15))
